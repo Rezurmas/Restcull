@@ -59,13 +59,54 @@ Tested on 156 real files from [raw.pixls.us](https://raw.pixls.us) (CC0) coverin
 
 ## Building from source
 
-Requires Rust (stable), Node 22+, NASM and CMake in PATH (for turbojpeg), and [uv](https://docs.astral.sh/uv/) in PATH.
+The program is Rust (core) + Python (analysis worker) + Svelte/Vite (UI, built with Node.js; there is no Next.js). Building the release `.exe` needs the tools below. They are only needed to **build**: people who just run `Restcull.exe` need nothing.
+
+### 1. Install the build dependencies (Windows 10/11)
+
+Open PowerShell and run (each line is one tool; skip those you already have):
 
 ```powershell
-./package.ps1        # builds the UI, embeds uv and the scripts, produces dist\Restcull.exe
-cargo test --release # unit tests (Rust)
+winget install --id Git.Git -e                # git, to clone the repository
+winget install --id Rustlang.Rustup -e        # Rust (cargo); afterwards run: rustup default stable
+winget install --id OpenJS.NodeJS.LTS -e     # Node.js 22+ and npm, builds the UI
+winget install --id Kitware.CMake -e          # CMake, needed to compile turbojpeg
+winget install --id NASM.NASM -e              # NASM assembler, needed by turbojpeg
+winget install --id astral-sh.uv -e          # uv, embedded in the exe (it installs Python for the worker)
+winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
+The last line installs the MSVC C++ compiler and the Windows SDK (needed by Rust and for embedding the icon). It is a large download.
+
+After installing, **open a new terminal** so PATH is refreshed and check that every tool is found:
+
+```powershell
+cargo --version; node --version; npm --version; cmake --version; nasm -v; uv --version
+```
+
+If `nasm` or `cmake` is not found, add its folder to PATH for the current session, for example:
+
+```powershell
+$env:PATH += ";$env:LOCALAPPDATA\bin\NASM;C:\Program Files\CMake\bin"
+```
+
+### 2. Build
+
+```powershell
+git clone https://github.com/Rezurmas/Restcull.git
+cd Restcull
+./package.ps1    # npm ci + UI build, embeds uv and the worker scripts, compiles, writes dist\Restcull.exe
+```
+
+The first build takes several minutes (it compiles all Rust dependencies and compresses the embedded files).
+
+### 3. Run the tests (optional)
+
+```powershell
+cargo test --release              # Rust unit tests (run after package.ps1: the UI must be built first)
 cd ui; node --test src/grid.test.js
 ```
+
+For development without packaging: `cd ui; npm ci; npm run build`, then `cargo run --release -- --worker-dir worker` (the first run creates `worker/.venv` with `uv`).
 
 Layout: `src/` (Rust core: scan, thumbnails, series, ranking, export, server), `worker/` (Python: face analysis, fallback RAW decoder), `ui/` (Svelte), `bundle/` (where `uv.exe` goes before compiling).
 

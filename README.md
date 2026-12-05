@@ -1,6 +1,6 @@
 # Restcull
 
-![Restcull icon](assets/icon.png)
+<p align="center"><img src="docs/logo.gif" alt="Restcull logo animation" width="420"></p>
 
 A local photo-culling tool. It shows a whole shoot in a fast grid, groups burst series, flags closed eyes and blurry faces, suggests the best frame in a series, and saves **your** 1–5 ratings to XMP sidecar files. It works with JPG and with **RAW** files from practically any camera brand. Everything happens on your computer; no photo is ever uploaded anywhere.
 
@@ -18,6 +18,8 @@ You are the one who rates. The program never judges for you: the flags and the "
 2. Your browser opens with the program. The console window is the server: close it to quit.
 3. **The first run** prepares face analysis: it downloads Python and libraries (about 400–600 MB, a few minutes, internet required). After that the program works offline. Browsing and rating work right away (the bar at the top shows the setup status). If you load a folder before setup finishes, face analysis starts the next time you load that folder.
 4. Type a folder path in the "folder" box or click **Browse…** and pick a folder with photos.
+
+A short intro animation (the logo assembling itself) plays when the page opens, once per browser tab. Click or press any key to skip it.
 
 Windows may show a SmartScreen warning ("unrecognized app") because the file is not signed with a certificate. The SHA-256 checksum is published next to it as `Restcull.exe.sha256`.
 

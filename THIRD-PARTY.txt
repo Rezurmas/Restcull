@@ -1,0 +1,21 @@
+Restcull — third-party component licenses
+
+Models and libraries run by the worker (installed from requirements.lock on first run):
+  YuNet (face detection model, OpenCV Zoo)        MIT
+  MediaPipe Face Landmarker (model + library)     Apache-2.0
+  OpenCV, numpy                                      Apache-2.0 / BSD-3-Clause
+  Pillow                                             HPND
+  rawpy (MIT) + LibRaw (LGPL-2.1 or CDDL-1.0)       fallback RAW decoding
+  uv (embedded in restcull.exe)                        MIT or Apache-2.0
+
+Rust libraries compiled into restcull.exe:
+  turbojpeg / libjpeg-turbo   BSD-3-Clause, IJG, zlib
+  axum, tokio, rayon, rusqlite (SQLite: public domain), serde, walkdir,
+  rust-embed, mime_guess, fast_image_resize, memchr    MIT or Apache-2.0 (memchr: MIT or Unlicense)
+  kamadak-exif                BSD-2-Clause
+  notify                      CC0-1.0
+User interface (Svelte, Vite): MIT.
+
+The RAW samples used in tests come from raw.pixls.us (public domain, CC0) and are not part of the program.
+
+Full license texts are available in the repositories of the listed projects. This file is a summary and does not replace them.

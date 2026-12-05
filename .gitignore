@@ -1,0 +1,12 @@
+target/
+ui/node_modules/
+ui/dist/
+graphify-out/
+*.db
+*.db-wal
+*.db-shm
+bundle/uv.exe
+bundle/uv
+dist/
+worker/.venv/
+worker/__pycache__/

@@ -1,0 +1,6 @@
+* text=auto
+*.py text eol=lf
+*.lock text eol=lf
+*.rs text eol=lf
+*.task binary
+*.onnx binary

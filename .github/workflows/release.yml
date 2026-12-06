@@ -39,7 +39,7 @@ jobs:
           path: |
             dist/Restcull.exe
             dist/Restcull.exe.sha256
-      - name: Wydanie
+      - name: Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:

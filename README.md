@@ -19,7 +19,7 @@ You are the one who rates. The program never judges for you: the flags and the "
 3. **The first run** prepares face analysis: it downloads Python and libraries (about 400–600 MB, a few minutes, internet required). After that the program works offline. Browsing and rating work right away (the bar at the top shows the setup status). If you load a folder before setup finishes, face analysis starts the next time you load that folder.
 4. Type a folder path in the "folder" box or click **Browse…** and pick a folder with photos.
 
-A short intro animation (the logo assembling itself) plays when the page opens, once per browser tab. Click or press any key to skip it.
+A short intro animation (the logo assembling itself, then the name surfacing letter by letter out of the water) plays when the page opens, once per browser tab. Click or press any key to skip it.
 
 Windows may show a SmartScreen warning ("unrecognized app") because the file is not signed with a certificate. The SHA-256 checksum is published next to it as `Restcull.exe.sha256`.
 
@@ -119,3 +119,5 @@ See `THIRD-PARTY.txt`. Restcull itself is under the MIT license (`LICENSE` file)
 ## About
 
 Developed with the help of Claude Sonnet 5.5 (an AI model by Anthropic).
+
+The title font in the intro is [Tokyo Matcha](https://www.dafont.com/tokyo-matcha.font) by Khurasan Studio (free for personal and commercial use).

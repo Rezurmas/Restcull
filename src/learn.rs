@@ -237,7 +237,7 @@ mod tests {
                             dot(&hidden, &feats[a]) + noise * r.next(),
                             dot(&hidden, &feats[b]) + noise * r.next(),
                         );
-                        sa.partial_cmp(&sb).unwrap()
+                        sa.total_cmp(&sb)
                     })
                     .unwrap();
                 Group {

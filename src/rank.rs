@@ -62,7 +62,7 @@ pub fn assign_tracks(frames: &[Vec<Face>]) -> Vec<Vec<usize>> {
                     }
                 }
             }
-            cand.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            cand.sort_by(|a, b| b.0.total_cmp(&a.0));
             let mut used_prev = vec![false; prev.len()];
             for (_, i, j) in cand {
                 if ids[i] == usize::MAX && !used_prev[j] {
@@ -260,8 +260,7 @@ pub fn pick_best(outs: &[FrameOut]) -> Option<i64> {
         let best = outs.iter().filter(|o| ok(o)).max_by(|a, b| {
             a.score
                 .unwrap_or(-1.0)
-                .partial_cmp(&b.score.unwrap_or(-1.0))
-                .unwrap()
+                .total_cmp(&b.score.unwrap_or(-1.0))
         });
         if let Some(b) = best {
             return Some(b.photo_id);

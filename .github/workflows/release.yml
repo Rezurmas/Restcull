@@ -18,12 +18,12 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: NASM (needed for turbojpeg)
         run: choco install nasm -y --no-progress
-      - name: Testy interfejsu
+      - name: UI tests
         working-directory: ui
         run: |
           npm ci
           node --test src/grid.test.js
-      - name: Budowanie Restcull.exe (UI, uv, kompilacja)
+      - name: Build Restcull.exe (UI, uv, compile)
         shell: pwsh
         run: |
           $env:PATH = "C:\Program Files\NASM;$env:PATH"

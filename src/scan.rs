@@ -20,6 +20,8 @@ pub struct Progress {
     pub changed: u64,
     pub unchanged: u64,
     pub missing: u64,
+    /// new photos whose rating or label came from an existing XMP sidecar
+    pub imported: u64,
     pub skipped: u64,
     pub failed: u64,
     pub finished: bool,
@@ -208,13 +210,19 @@ pub fn scan_dir(
                 match prev {
                     Some((_, _, _, ref st)) if st == "moved" => {} // moved by export: they do not return to the list
                     None => {
+                        // first time we see this file: ratings and labels already in its sidecars
+                        // (another program, or a deleted database) become the starting state
+                        let m = crate::xmp::read_marks(&e.path, e.raw.as_deref());
                         tx.execute(
-                            "INSERT INTO photos(dir_id, path, name, order_key, size, mtime_ns, status, seen_gen, raw_path)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'ok', ?7, ?8)",
-                            params![dir_id, e.path, e.name, e.order_key, e.size, e.mtime_ns, gen, e.raw],
+                            "INSERT INTO photos(dir_id, path, name, order_key, size, mtime_ns, status, seen_gen, raw_path, rating, label)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'ok', ?7, ?8, ?9, ?10)",
+                            params![dir_id, e.path, e.name, e.order_key, e.size, e.mtime_ns, gen, e.raw, m.rating, m.label],
                         )
                         .map_err(|x| x.to_string())?;
                         p.new += 1;
+                        if m.rating.is_some() || m.label.is_some() {
+                            p.imported += 1;
+                        }
                     }
                     Some((id, size, mtime, _)) if size == e.size && mtime == e.mtime_ns => {
                         tx.execute(
@@ -229,7 +237,9 @@ pub fn scan_dir(
                         tx.execute(
                             "UPDATE photos SET size=?2, mtime_ns=?3, status='ok', seen_gen=?4, raw_path=?5,
                                  thumb_ok=0, analysis_ver=NULL, dhash=NULL, width=NULL, height=NULL,
-                                 global_sharp=NULL, series_id=NULL, series_pos=NULL
+                                 global_sharp=NULL, series_id=NULL, series_pos=NULL,
+                                 ev=NULL, clip_hi=NULL, clip_lo=NULL, edge=NULL, aniso=NULL,
+                                 flag_exp=0, flag_soft=0
                              WHERE id=?1",
                             params![id, e.size, e.mtime_ns, gen, e.raw],
                         )
@@ -306,5 +316,36 @@ mod tests {
         assert_eq!(order_key("PB063115.JPG"), 63115);
         assert_eq!(order_key("IMG_0042 (2).jpg"), 2);
         assert_eq!(order_key("bez_cyfr.jpg"), 0);
+    }
+
+    #[test]
+    fn new_photos_take_marks_from_existing_sidecars_once() {
+        let dir = std::env::temp_dir().join(format!("restcull-scan-xmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let photos = dir.join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        for n in ["a1.jpg", "b2.jpg", "c3.jpg", "c3.ORF"] {
+            std::fs::write(photos.join(n), b"x").unwrap();
+        }
+        std::fs::write(photos.join("a1.jpg.xmp"), "<rdf:Description xmp:Rating=\"3\" xmp:Label=\"Red\"/>").unwrap();
+        // Lightroom style sidecar of a RAW+JPG pair (name.xmp), rejected
+        std::fs::write(photos.join("c3.xmp"), "<rdf:Description xmp:Rating=\"-1\"/>").unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&dir.join("t.db")).unwrap()));
+        db.lock().unwrap().execute("INSERT INTO dirs(id, path, added_at) VALUES (1, 'x', 0)", []).unwrap();
+        let p = scan_dir(&db, 1, photos.clone(), &|_| {}).unwrap();
+        assert_eq!((p.new, p.imported), (3, 2));
+        let get = |name: &str| -> (Option<i64>, Option<String>) {
+            db.lock().unwrap().query_row("SELECT rating, label FROM photos WHERE name=?1", [name], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+        };
+        assert_eq!(get("a1.jpg"), (Some(3), Some("Red".into())));
+        assert_eq!(get("b2.jpg"), (None, None));
+        assert_eq!(get("c3.jpg"), (Some(-1), None));
+        // a decision made in Restcull is not overwritten by the sidecar on the next scan
+        db.lock().unwrap().execute("UPDATE photos SET rating=5 WHERE name='a1.jpg'", []).unwrap();
+        let p = scan_dir(&db, 1, photos, &|_| {}).unwrap();
+        assert_eq!((p.new, p.imported, p.unchanged), (0, 0, 3));
+        assert_eq!(get("a1.jpg").0, Some(5));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

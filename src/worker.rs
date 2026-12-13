@@ -17,7 +17,9 @@ use std::{
     time::Duration,
 };
 
-pub const ANALYSIS_VER: i64 = 1;
+/// v2: the composition step (`worker/compo.py`: rules, score, subject, horizon, M5). Photos analysed by an older
+/// version are analysed again (see `run_analysis`).
+pub const ANALYSIS_VER: i64 = 3;
 const START_TIMEOUT: Duration = Duration::from_secs(90);
 const JOB_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -27,6 +29,9 @@ pub struct Config {
     pub script: PathBuf,
     pub procs: usize,
     pub log_dir: PathBuf,
+    /// Some(models folder): faces are analysed in-process (`engine.rs`, ONNX) instead of by the Python processes.
+    /// `python` may then be missing; it is only used for the RAW fallback decode.
+    pub engine: Option<PathBuf>,
 }
 
 /// Candidates for the `worker` directory: `--worker-dir`, next to the exe, the project directory (when run with `cargo run`).
@@ -73,6 +78,26 @@ pub fn find_config(arg: Option<String>, cache: &Path, procs: usize) -> Option<Co
                 script,
                 procs: procs.max(1),
                 log_dir: cache.join("logs"),
+                engine: None,
+            });
+        }
+    }
+    None
+}
+
+/// Like `find_config`, but for the Rust engine: needs only the ONNX models (`worker/models`), not the Python environment.
+#[cfg(feature = "engine")]
+pub fn find_config_engine(arg: Option<String>, cache: &Path, procs: usize) -> Option<Config> {
+    for d in candidates(arg) {
+        let d = std::path::absolute(&d).unwrap_or(d);
+        let models = d.join("models");
+        if crate::engine::models_present(&models) {
+            return Some(Config {
+                python: venv_python(&d),
+                script: d.join("analyze.py"),
+                procs: procs.max(1),
+                log_dir: cache.join("logs"),
+                engine: Some(models),
             });
         }
     }
@@ -291,6 +316,16 @@ pub struct FaceOut {
     pub blink: Option<Vec<f64>>,
     pub smile: Option<Vec<f64>>,
     pub sharp: Option<f64>,
+    /// face blur model output (worker/blur.py), None without the model or for faces under 90 px
+    pub blur: Option<BlurOut>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BlurOut {
+    /// probabilities sharp, defocus, motion
+    pub p: Vec<f64>,
+    /// gradient anisotropy of the face (directional = motion)
+    pub dir: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -302,6 +337,7 @@ struct RawFace {
     blink: Option<Vec<f64>>,
     smile: Option<Vec<f64>>,
     sharp: Option<f64>,
+    blur: Option<BlurOut>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -311,6 +347,7 @@ struct Resp {
     err: Option<String>,
     global_sharp: Option<f64>,
     faces: Option<Vec<RawFace>>,
+    compo: Option<serde_json::Value>,
     ready: Option<bool>,
 }
 
@@ -318,6 +355,15 @@ struct Resp {
 pub struct Analysis {
     pub global_sharp: f64,
     pub faces: Vec<FaceOut>,
+    /// The worker's composition object as it came (stored as JSON text, read by the UI), None without the models.
+    pub compo: Option<serde_json::Value>,
+}
+
+impl Analysis {
+    /// The M5 suggestion score inside `compo`, if the model ran.
+    pub fn m5(&self) -> Option<f64> {
+        self.compo.as_ref()?.get("m5")?.as_f64().filter(|v| v.is_finite())
+    }
 }
 
 struct Proc {
@@ -464,8 +510,10 @@ fn run_job(
                                 blink: f.blink,
                                 smile: f.smile,
                                 sharp: f.sharp,
+                                blur: f.blur.filter(|b| b.p.len() == 3),
                             })
                             .collect(),
+                        compo: r.compo.filter(|c| c.is_object()),
                     })
                 } else {
                     // data error (e.g. missing file): the process is healthy, a retry would not help
@@ -489,8 +537,14 @@ fn store(c: &mut Connection, batch: &[Outcome]) -> Result<(), String> {
         match r {
             Ok(a) => {
                 tx.execute(
-                    "UPDATE photos SET analysis_ver=?2, global_sharp=?3 WHERE id=?1",
-                    params![id, ANALYSIS_VER, a.global_sharp],
+                    "UPDATE photos SET analysis_ver=?2, global_sharp=?3, compo=?4, m5=?5 WHERE id=?1",
+                    params![
+                        id,
+                        ANALYSIS_VER,
+                        a.global_sharp,
+                        a.compo.as_ref().map(|c| c.to_string()),
+                        a.m5()
+                    ],
                 )
                 .map_err(e)?;
                 tx.execute("DELETE FROM faces WHERE photo_id=?1", params![id])
@@ -503,8 +557,8 @@ fn store(c: &mut Connection, batch: &[Outcome]) -> Result<(), String> {
                         .as_ref()
                         .map(|s| s.iter().sum::<f64>() / s.len().max(1) as f64);
                     tx.execute(
-                        "INSERT INTO faces(photo_id, idx, x, y, w, h, det_score, landmarks_ok, blink_l, blink_r, smile, sharp)
-                         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                        "INSERT INTO faces(photo_id, idx, x, y, w, h, det_score, landmarks_ok, blink_l, blink_r, smile, sharp, pb_sharp, pb_defocus, pb_motion, blur_dir)
+                         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
                         params![
                             id,
                             idx as i64,
@@ -517,7 +571,11 @@ fn store(c: &mut Connection, batch: &[Outcome]) -> Result<(), String> {
                             blink.as_ref().and_then(|v| v.first().copied()),
                             blink.as_ref().and_then(|v| v.get(1).copied()),
                             smile,
-                            f.sharp
+                            f.sharp,
+                            f.blur.as_ref().map(|b| b.p[0]),
+                            f.blur.as_ref().map(|b| b.p[1]),
+                            f.blur.as_ref().map(|b| b.p[2]),
+                            f.blur.as_ref().map(|b| b.dir)
                         ],
                     )
                     .map_err(e)?;
@@ -546,11 +604,12 @@ pub fn run_analysis(
         let mut q = c
             .prepare(
                 "SELECT id FROM photos WHERE dir_id=?1 AND status='ok' AND thumb_ok=1
-                   AND (analysis_ver IS NULL OR analysis_ver=0) ORDER BY order_key, id",
+                   AND (analysis_ver IS NULL OR analysis_ver=0 OR (analysis_ver>0 AND analysis_ver<?2))
+                 ORDER BY order_key, id",
             )
             .map_err(|e| e.to_string())?;
         let rows = q
-            .query_map(params![dir_id], |r| r.get::<_, i64>(0))
+            .query_map(params![dir_id, ANALYSIS_VER], |r| r.get::<_, i64>(0))
             .map_err(|e| e.to_string())?;
         let ids: Vec<i64> = rows
             .collect::<rusqlite::Result<_>>()
@@ -573,6 +632,16 @@ pub fn run_analysis(
     if total == 0 {
         return Ok(p);
     }
+    // The engine cannot load (corrupt model, missing runtime) and there is no Python worker to fall back on: stop here,
+    // before the photos get the permanent "failed" mark (analysis_ver -1) for a setup problem.
+    #[cfg(feature = "engine")]
+    if let Some(m) = &cfg.engine {
+        if let Err(e) = crate::engine::Engine::new(m) {
+            if !cfg.python.exists() {
+                return Err(format!("the analysis engine could not start: {e}"));
+            }
+        }
+    }
     let queue = Arc::new(Mutex::new(VecDeque::from(jobs)));
     let (tx, rx) = mpsc::channel::<Outcome>();
     let nproc = cfg.procs.min(total);
@@ -581,11 +650,56 @@ pub fn run_analysis(
         let (queue, tx, cfg) = (queue.clone(), tx.clone(), cfg.clone());
         handles.push(std::thread::spawn(move || {
             let mut slot: Option<Proc> = None;
+            #[cfg(feature = "engine")]
+            let mut eng = cfg.engine.as_ref().map(|m| crate::engine::Engine::new(m));
+            #[cfg(feature = "engine")]
+            if let Some(Err(m)) = &eng {
+                eprintln!("engine: {m}");
+            }
+            #[cfg(feature = "engine")]
+            let mut panics = 0u32;
             loop {
+                // The engine does not load and there is no Python worker: stop without taking a photo. It would get the
+                // permanent "failed" mark (-1) for a setup problem; this way it stays pending for the next run.
+                #[cfg(feature = "engine")]
+                if matches!(eng, Some(Err(_))) && !cfg.python.exists() {
+                    break;
+                }
                 let job = queue.lock().unwrap().pop_front();
                 let Some((id, path)) = job else { break };
+                #[cfg(feature = "engine")]
+                let mut reload = false;
+                #[cfg(feature = "engine")]
+                let r = match eng.as_mut() {
+                    // a panic inside the engine (a model with other outputs) must not kill the thread: it becomes an error of this photo
+                    Some(Ok(e)) => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| e.analyze(&path))) {
+                        Ok(r) => {
+                            panics = 0;
+                            r
+                        }
+                        Err(_) => {
+                            reload = true;
+                            panics += 1;
+                            Err("engine panic".to_string())
+                        }
+                    },
+                    // the models did not load: fall back to the Python worker (fails per photo when there is none)
+                    Some(Err(_)) => run_job(&cfg, n, &mut slot, id, &path),
+                    None => run_job(&cfg, n, &mut slot, id, &path),
+                };
+                #[cfg(not(feature = "engine"))]
                 let r = run_job(&cfg, n, &mut slot, id, &path);
+                #[cfg(feature = "engine")]
+                if reload {
+                    eng = cfg.engine.as_ref().map(|m| crate::engine::Engine::new(m));
+                }
                 if tx.send((id, r)).is_err() {
+                    break;
+                }
+                // a panic on every photo is a broken model, not a bad photo: stop instead of marking the whole queue failed
+                #[cfg(feature = "engine")]
+                if panics >= 3 {
+                    eprintln!("engine: panicked on {panics} photos in a row, this thread stops");
                     break;
                 }
             }

@@ -1,0 +1,141 @@
+/* Design tokens: a viewing booth. Photos are judged against a neutral surround (ISO 3664), so every grey has
+   zero chroma; higher surfaces are lighter. One warm colour, the darkroom safelight amber, marks where the user's
+   attention and decisions are: the cursor, focus, active filters, stars, the main button.
+   Contrast on --bg: text 13.4:1, dim 8.1:1, faint 5.6:1, amber 7.7:1, red 5.5:1 (WCAG AA needs 4.5:1). */
+:root {
+  --bg: #1e1e1e;          /* app background */
+  --bg-raised: #242424;   /* side panel, top and bottom bars */
+  --bg-panel: #2a2a2a;    /* dialogs, menus, toasts */
+  --bg-control: #2c2c2c;  /* buttons and other controls */
+  --bg-hover: #343434;
+  --bg-active: #3c3c3c;   /* pressed or chosen */
+  --bg-sunken: #191919;   /* fields, wells */
+  --line: #333333;        /* borders of things you cannot click */
+  --line-strong: #474747; /* borders of controls */
+  --text: #e6e6e6;
+  --text-dim: #b0b0b0;
+  --text-faint: #959595;
+  --accent: #e9a23b;      /* safelight amber */
+  --accent-hover: #f0b45c;
+  --accent-ink: #1a1a1a;  /* text on amber (8:1) */
+  --accent-soft: rgba(233, 162, 59, 0.14);
+  --accent-line: rgba(233, 162, 59, 0.55);
+  --star: var(--accent);
+  --ok: #5cc47b;          /* picked */
+  --bad: #f06a62;         /* rejected, closed eyes */
+  --warn: #d9b25c;
+  --info: #9db8e8;
+  --soft-flag: #cfcfcf;   /* the milder analysis flags stay neutral on top of photos */
+  --surround: #1e1e1e;    /* behind a photo in the large view; Settings > View changes it */
+  --stage: var(--surround);
+
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+  --r-pill: 999px;
+  --gap: 8px;
+  --bar-h: 44px;       /* top bar */
+  --status-h: 30px;    /* status bar */
+  --side-w: 248px;     /* filter panel */
+
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-small: "Segoe UI Variable Small", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+
+  /* motion: short, ease-out on the way in, faster on the way out (Carbon, Windows, NN/g).
+     Three tiers by how often the user sees it (docs/MIKROANIMACJE-PLAN.md):
+       tier 0, keyboard actions repeated all day (arrows, 1-5, X, P): --t-key at most, opacity/scale only, never queued
+       tier 1, mouse feedback (hover, press, menus):                   --t-instant .. --t-med
+       tier 2, rare moments (dialogs, large view, intro):              --t-med .. --t-slow */
+  --t-instant: 100ms;   /* ~100 ms reads as immediate but visible (NN/g, Carbon 90-120 ms) */
+  --t-key: 110ms;       /* tier 0 marks: pick ring, reject strokes, star pop */
+  --t-fast: 120ms;
+  --t-med: 200ms;
+  --t-slow: 260ms;
+  --t-spin: 900ms;      /* one turn of a busy spinner */
+  /* the start-up sequence in Welcome (tier 2): a ring drawn round the photo, then two strokes across another */
+  --t-intro-ring: 420ms; --t-intro-ring-at: 350ms;
+  --t-intro-x: 200ms; --t-intro-x1-at: 900ms; --t-intro-x2-at: 1060ms;
+  --t-shimmer: 1400ms;  /* the loading placeholder sweep */
+  --ease-out: cubic-bezier(0, 0, 0.38, 0.9);
+  --ease-std: cubic-bezier(0.2, 0, 0.38, 0.9);
+  --ease-exit: cubic-bezier(0.2, 0, 1, 0.9);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+
+  /* shadows almost vanish on dark grey: dark, layered, stronger than on light themes */
+  --shadow-pop: 0 1px 1px rgba(0, 0, 0, 0.3), 0 4px 8px rgba(0, 0, 0, 0.3), 0 16px 32px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+:root[data-surround="dark"] { --surround: #121212; }
+:root[data-surround="gray"] { --surround: #777777; }
+
+html, body { height: 100%; }
+body {
+  margin: 0; font-family: var(--font); font-size: 13px; line-height: 1.4; background: var(--bg); color: var(--text);
+  display: flex; flex-direction: column; overflow: hidden; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+}
+#app { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+
+button {
+  font: inherit; color: var(--text); background: var(--bg-control); border: 1px solid var(--line-strong);
+  border-radius: var(--r-md); padding: 5px 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  transition: background-color var(--t-instant) var(--ease-std), border-color var(--t-instant) var(--ease-std),
+    color var(--t-instant) var(--ease-std), transform var(--t-instant) var(--ease-std), opacity var(--t-fast) var(--ease-std);
+}
+@media (hover: hover) { button:hover:not(:disabled) { background: var(--bg-hover); border-color: #555555; } }
+/* a small press: the button answers before the action does */
+button:active:not(:disabled) { transform: scale(0.97); }
+button:disabled { opacity: 0.4; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+@media (hover: hover) { button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); } }
+/* a primary button that cannot be used yet loses its colour instead of turning muddy */
+button.primary:disabled { background: var(--bg-control); border-color: var(--line-strong); color: var(--text-faint); opacity: 1; }
+button.ghost { background: transparent; border-color: transparent; color: var(--text-dim); }
+@media (hover: hover) { button.ghost:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); } }
+button.icon { padding: 5px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; animation: focus-in var(--t-instant) var(--ease-out); }
+@keyframes focus-in { from { outline-offset: 5px; outline-color: transparent; } }
+/* one pop for every small mark that appears (stars, labels, picks, the selection tick) */
+@keyframes pop { from { transform: scale(0.5); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+input, select {
+  font: inherit; color: var(--text); background: var(--bg-sunken); border: 1px solid var(--line-strong);
+  border-radius: var(--r-md); padding: 5px 8px; transition: border-color var(--t-instant);
+}
+input:hover, select:hover { border-color: #555555; }
+input:focus, select:focus { border-color: var(--accent); outline: none; }
+input::placeholder { color: var(--text-faint); }
+input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--accent); }
+input[type="checkbox"] { width: 14px; height: 14px; margin: 0; }
+select option { background: var(--bg-panel); }
+kbd {
+  font-family: var(--font-small); font-size: 11px; padding: 0 4px; min-width: 10px; text-align: center; display: inline-block;
+  line-height: 17px; border-radius: 4px; color: var(--text-dim);
+  background: var(--bg-sunken); border: 1px solid var(--line-strong); border-bottom-width: 2px;
+}
+
+/* thin, quiet scroll bars */
+* { scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; }
+
+/* the shared tooltip (lib/tip.js): label + shortcut, shown on hover and on keyboard focus */
+.tip {
+  position: fixed; z-index: 100; pointer-events: none; max-width: 280px; padding: 5px 9px; border-radius: var(--r-md);
+  background: #3a3a3a; color: var(--text); border: 1px solid #4d4d4d; box-shadow: var(--shadow-pop); font-size: 12px;
+  line-height: 1.35; opacity: 0; transform: translateY(2px); transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+}
+.tip.on { opacity: 1; transform: none; }
+.tip.now { transition: none; } /* moving from one tooltip to its neighbour: no delay, no animation */
+.tip kbd { margin-left: 6px; color: var(--text); background: #2a2a2a; }
+
+/* reduced motion: the system setting or Settings > View > Reduce motion */
+/* Reduce, not remove (MDN, WCAG 2.3.3, Kowalski): nothing moves, scales or draws (keyframes jump to their end, only
+   opacity and colours are transitioned, in a quick 100 ms), so a change of state is still seen but cannot cause discomfort. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important;
+    transition-property: opacity, color, background-color, border-color, outline-color, box-shadow !important; transition-duration: 100ms !important; transition-delay: 0s !important; }
+}
+:root.reduce-motion *, :root.reduce-motion *::before, :root.reduce-motion *::after {
+  animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important;
+  transition-property: opacity, color, background-color, border-color, outline-color, box-shadow !important; transition-duration: 100ms !important; transition-delay: 0s !important;
+}

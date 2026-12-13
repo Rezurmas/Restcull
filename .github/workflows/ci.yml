@@ -1,0 +1,45 @@
+# Runs on every push and pull request: UI unit tests, UI build, Rust tests, clippy.
+# The release workflow (release.yml) builds and publishes Restcull.exe on v* tags.
+name: ci
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: NASM (needed for turbojpeg)
+        run: choco install nasm -y --no-progress
+      - name: UI tests and build
+        working-directory: ui
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Rust tests (rust-embed needs ui/dist, built above)
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Program Files\NASM;$env:PATH"
+          cargo test --release
+      - name: Clippy (warnings are reported, not fatal yet)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $env:PATH = "C:\Program Files\NASM;$env:PATH"
+          cargo clippy --release --all-targets

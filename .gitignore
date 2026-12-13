@@ -10,3 +10,10 @@ bundle/uv
 dist/
 worker/.venv/
 worker/__pycache__/
+# models trained in culling-train on non-commercial datasets (AVA, CADB, KU-PCP, WIDER, Open Images): local builds only, never in the repo
+worker/models/compo_cnn.onnx
+worker/models/blur_cnn.onnx
+worker/models/suggest_app.json
+
+# stray folders created by a plugin when a path was "undefined": session logs, never commit
+**/undefined/

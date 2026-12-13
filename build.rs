@@ -1,6 +1,8 @@
 // Embeds the icon and metadata in restcull.exe (Windows only; needs rc.exe from the Windows SDK, included in Visual Studio Build Tools).
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.ico");
+    // the UI is embedded at compile time: without this a rebuild after `npm run build` can ship the old UI
+    println!("cargo:rerun-if-changed=ui/dist");
     #[cfg(windows)]
     {
         let mut res = winresource::WindowsResource::new();

@@ -1,6 +1,6 @@
 [package]
 name = "restcull"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 description = "Local JPG and RAW photo culling: burst series, closed-eye and blurry-face flags, ratings saved to XMP"
@@ -23,11 +23,34 @@ rayon = "1"
 kamadak-exif = "0.6"
 notify = "8"
 memchr = "2"
+wry = { version = "0.58.2", optional = true }
+tao = { version = "0.38.0", optional = true }
+ort = { version = "=2.0.0-rc.15", optional = true }
 
 [build-dependencies]
 winresource = "0.1"
+
+# Development builds: dependencies (image decoding, resizing, SQLite) optimised so a debug run
+# processes a real folder at near-release speed, while the crate itself compiles in seconds.
+# In debug builds rust-embed reads ui/dist and worker/ from disk, so UI changes need no recompile.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+
+# Quick optimised build for experiments (cargo build --profile fastrel): no LTO, parallel codegen, incremental.
+[profile.fastrel]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
+[features]
+# Native window (WebView2) instead of the default browser; built by default for the release exe.
+default = ["window", "engine"]
+# In-process face analysis (ONNX Runtime) instead of the Python worker; selected with --engine rust.
+engine = ["dep:ort"]
+window = ["dep:wry", "dep:tao"]

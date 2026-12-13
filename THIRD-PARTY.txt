@@ -8,12 +8,21 @@ Models and libraries run by the worker (installed from requirements.lock on firs
   rawpy (MIT) + LibRaw (LGPL-2.1 or CDDL-1.0)       fallback RAW decoding
   uv (embedded in restcull.exe)                        MIT or Apache-2.0
 
+Models and runtime of the Rust analysis engine (--engine rust, worker/models/*.onnx):
+  YuNet (yunet_dyn.onnx, a dynamic-size copy)                           MIT
+  MediaPipe BlazeFace, Face Mesh and Blendshapes (converted from the
+    TFLite models inside face_landmarker.task with tf2onnx)             Apache-2.0
+  ONNX Runtime (through the `ort` crate)                                MIT
+  The exposure and soft-frame measures follow the descriptions of Pelli (MIT); the code is our own.
+
 Rust libraries compiled into restcull.exe:
   turbojpeg / libjpeg-turbo   BSD-3-Clause, IJG, zlib
   axum, tokio, rayon, rusqlite (SQLite: public domain), serde, walkdir,
   rust-embed, mime_guess, fast_image_resize, memchr    MIT or Apache-2.0 (memchr: MIT or Unlicense)
   kamadak-exif                BSD-2-Clause
   notify                      CC0-1.0
+  ort (ONNX Runtime bindings) MIT or Apache-2.0
+  wry, tao (native window)    MIT or Apache-2.0 (WebView2 itself is a Microsoft runtime, present on Windows 11)
 User interface (Svelte, Vite): MIT.
 
 The RAW samples used in tests come from raw.pixls.us (public domain, CC0) and are not part of the program.

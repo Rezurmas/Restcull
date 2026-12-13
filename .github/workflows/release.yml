@@ -1,4 +1,4 @@
-# Builds Restcull.exe when a v* tag is pushed (e.g. v0.2.0) and attaches it to the GitHub release.
+# Builds Restcull.exe when a v* tag is pushed (e.g. v0.3.0) and attaches it to the GitHub release.
 # Written locally; adjust if a first run needs fixes.
 name: release
 on:
@@ -22,7 +22,7 @@ jobs:
         working-directory: ui
         run: |
           npm ci
-          node --test src/grid.test.js
+          npm test
       - name: Build Restcull.exe (UI, uv, compile)
         shell: pwsh
         run: |

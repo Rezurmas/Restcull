@@ -16,7 +16,8 @@ p = subprocess.Popen([sys.executable, "-X", "utf8", os.path.join(here, "analyze.
                      stderr=open(os.path.join(tempfile.gettempdir(), "restcull_worker_test.log"), "w"),
                      text=True, encoding="utf-8")
 ready = json.loads(p.stdout.readline())
-assert ready == {"ready": True}, ready
+assert ready.get("ready") is True, ready
+has_compo = ready.get("compo", False)
 
 
 def call(obj):
@@ -38,7 +39,7 @@ r = call({"id": 3})  # no path
 assert r["ok"] is False and r["id"] == 3, r
 os.remove(bad)
 
-ms, nf, nlm, shp = [], 0, 0, []
+ms, nf, nlm, shp, ncompo = [], 0, 0, [], 0
 import time
 t0 = time.perf_counter()
 for i, name in enumerate(files):
@@ -53,8 +54,16 @@ for i, name in enumerate(files):
         if f["lm"]:
             assert all(0 <= v <= 1 for v in f["blink"] + f["smile"]), f
         shp.append(f["sharp"])
+    c = r.get("compo")
+    assert (c is not None) == has_compo, r
+    if c:
+        ncompo += 1
+        assert len(c["rules"]) == 12 and all(0 <= v <= 1 for v in c["rules"].values()), c
+        assert 0 < c["score"] < 6 and all(0 <= v <= 1 for v in c["subject"]), c
+        assert c["horizon"] is None or (len(c["horizon"]) == 4 and abs(c["tilt"]) <= 10), c
+        assert ("m5" in c) == ready.get("m5", False), c
 wall = time.perf_counter() - t0
-print(json.dumps({"photos": len(files), "faces": nf, "with_landmarks": nlm,
+print(json.dumps({"photos": len(files), "faces": nf, "with_landmarks": nlm, "with_compo": ncompo,
                   "ms_median": statistics.median(ms), "ms_p95": sorted(ms)[int(len(ms) * 0.95) - 1],
                   "photos_per_s_single_process": round(len(files) / wall, 1)}))
 p.stdin.close()

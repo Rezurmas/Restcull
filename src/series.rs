@@ -1,5 +1,8 @@
 //! Phase 4: grouping photos into series. Photos go in the order (order_key, id); two neighbours join when
-//! the difference of the numbers in their names is ≤ MAX_GAP and the Hamming distance of the 256-bit dHash is ≤ MAX_HAM. Joining is
+//! the difference of the numbers in their names is ≤ MAX_GAP and the Hamming distance of the 256-bit dHash is ≤ MAX_HAM. When the
+//! EXIF times of the folder are trustworthy (see `dates_usable`), the time between the two shots (≤ MAX_DT seconds) replaces the
+//! name rule: renamed files group and slow shooting of one scene does not. (A burst that straddles a wrap of the file
+//! numbering, 9999 -> 0001, is still cut at the wrap, because neighbours are taken in file order.) Joining is
 //! transitive (a series is a contiguous run). Series ids are stable: an unchanged series keeps its id,
 //! so the user's decisions do not lose their reference after a rescan.
 use rusqlite::{params, Connection};
@@ -7,11 +10,42 @@ use std::collections::HashMap;
 
 pub const MAX_GAP: i64 = 3;
 pub const MAX_HAM: u32 = 72;
+/// Largest time between two neighbouring frames of a series (seconds), when the folder has usable EXIF times.
+pub const MAX_DT: i64 = 8;
 
 pub struct Row {
     pub id: i64,
     pub order_key: i64,
     pub dhash: Vec<u8>,
+    /// EXIF capture time (unix seconds), when known
+    pub ts: Option<i64>,
+}
+
+/// Are the capture times of this folder good enough to group by them? Needs times on at least 90 % of the frames, almost always
+/// rising along the file order (a wrong camera clock or an edited batch breaks that), and not one single moment for everything.
+pub fn dates_usable(rows: &[Row]) -> bool {
+    if rows.len() < 2 {
+        return false;
+    }
+    let ts: Vec<Option<i64>> = rows.iter().map(|r| r.ts.filter(|t| *t > 0)).collect();
+    let known = ts.iter().flatten().count();
+    if known * 10 < rows.len() * 9 {
+        return false;
+    }
+    let (mut pairs, mut rising) = (0usize, 0usize);
+    for w in ts.windows(2) {
+        if let (Some(a), Some(b)) = (w[0], w[1]) {
+            pairs += 1;
+            if b >= a {
+                rising += 1;
+            }
+        }
+    }
+    if pairs == 0 || rising * 20 < pairs * 19 {
+        return false;
+    }
+    let (mn, mx) = (ts.iter().flatten().min().unwrap(), ts.iter().flatten().max().unwrap());
+    mx - mn >= 60
 }
 
 pub fn hamming(a: &[u8], b: &[u8]) -> u32 {
@@ -19,13 +53,25 @@ pub fn hamming(a: &[u8], b: &[u8]) -> u32 {
 }
 
 /// Returns the series (>= 2 photos) as lists of ids in input order.
+#[cfg(test)]
 pub fn group(rows: &[Row]) -> Vec<Vec<i64>> {
+    group_by(rows, dates_usable(rows))
+}
+
+/// `by_time`: use the time rule (see `dates_usable`). `regroup` decides it on every photo of the folder, not only on the ones
+/// that already have a thumbnail, so a partly finished or partly failed run cannot flip the rule and renumber the series.
+pub fn group_by(rows: &[Row], by_time: bool) -> Vec<Vec<i64>> {
     let mut out: Vec<Vec<i64>> = Vec::new();
     let mut cur: Vec<i64> = Vec::new();
     for i in 0..rows.len() {
         if i > 0 {
             let (a, b) = (&rows[i - 1], &rows[i]);
-            let linked = b.order_key - a.order_key <= MAX_GAP
+            // the time rule needs both times; a frame without one falls back to the name rule
+            let near = match (by_time, a.ts, b.ts) {
+                (true, Some(x), Some(y)) if x > 0 && y > 0 => (0..=MAX_DT).contains(&(y - x)),
+                _ => b.order_key - a.order_key <= MAX_GAP,
+            };
+            let linked = near
                 && a.dhash.len() == b.dhash.len()
                 && !a.dhash.is_empty()
                 && hamming(&a.dhash, &b.dhash) <= MAX_HAM;
@@ -57,7 +103,7 @@ pub fn regroup(c: &mut Connection, dir_id: i64) -> Result<Stats, String> {
     let rows: Vec<Row> = {
         let mut q = c
             .prepare(
-                "SELECT id, order_key, dhash FROM photos
+                "SELECT id, order_key, dhash, exif_ts FROM photos
                  WHERE dir_id=?1 AND status='ok' AND thumb_ok=1 AND dhash IS NOT NULL
                  ORDER BY order_key, id",
             )
@@ -68,12 +114,24 @@ pub fn regroup(c: &mut Connection, dir_id: i64) -> Result<Stats, String> {
                     id: r.get(0)?,
                     order_key: r.get(1)?,
                     dhash: r.get(2)?,
+                    ts: r.get(3)?,
                 })
             })
             .map_err(e)?;
         it.collect::<rusqlite::Result<_>>().map_err(e)?
     };
-    let groups = group(&rows);
+    let by_time = {
+        let mut q = c
+            .prepare("SELECT id, order_key, exif_ts FROM photos WHERE dir_id=?1 AND status='ok' ORDER BY order_key, id")
+            .map_err(e)?;
+        let all: Vec<Row> = q
+            .query_map(params![dir_id], |r| Ok(Row { id: r.get(0)?, order_key: r.get(1)?, dhash: Vec::new(), ts: r.get(2)? }))
+            .map_err(e)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(e)?;
+        dates_usable(&all)
+    };
+    let groups = group_by(&rows, by_time);
 
     // existing assignments: photo_id -> series_id and series sizes
     let mut old_of: HashMap<i64, i64> = HashMap::new();
@@ -96,7 +154,7 @@ pub fn regroup(c: &mut Connection, dir_id: i64) -> Result<Stats, String> {
 
     let tx = c.transaction().map_err(e)?;
     let mut st = Stats::default();
-    let mut used: Vec<i64> = Vec::new();
+    let mut used: std::collections::HashSet<i64> = std::collections::HashSet::new();
     tx.execute("UPDATE photos SET series_id=NULL, series_pos=NULL WHERE dir_id=?1 AND series_id IS NOT NULL", params![dir_id])
         .map_err(e)?;
     for g in &groups {
@@ -125,7 +183,7 @@ pub fn regroup(c: &mut Connection, dir_id: i64) -> Result<Stats, String> {
                 tx.last_insert_rowid()
             }
         };
-        used.push(sid);
+        used.insert(sid);
         for (pos, pid) in g.iter().enumerate() {
             tx.execute(
                 "UPDATE photos SET series_id=?2, series_pos=?3 WHERE id=?1",
@@ -174,6 +232,7 @@ mod tests {
             id,
             order_key: key,
             dhash: d,
+            ts: None,
         }
     }
 
@@ -221,6 +280,71 @@ mod tests {
         let mut a = row(1, 1, 0);
         a.dhash = vec![];
         assert!(group(&[a, row(2, 2, 0)]).is_empty());
+    }
+
+    fn timed(id: i64, key: i64, bits: u8, ts: i64) -> Row {
+        Row { ts: Some(ts), ..row(id, key, bits) }
+    }
+
+    /// a folder with plausible times: shots every few minutes plus bursts
+    fn spread(mut rows: Vec<Row>) -> Vec<Row> {
+        rows.push(timed(900, 900, 0, 1_000_000));
+        rows.push(timed(901, 901, 200, 1_000_300));
+        rows
+    }
+
+    #[test]
+    fn time_rule_groups_renamed_files_and_splits_slow_shots() {
+        // names far apart (a renamed copy) but 2 s apart: one series; names adjacent but 5 minutes apart: not linked
+        let rows = spread(vec![
+            timed(1, 10, 0, 100_000),
+            timed(2, 500, 5, 100_002),
+            timed(3, 501, 5, 100_300),
+            timed(4, 502, 5, 100_302),
+        ]);
+        assert!(dates_usable(&rows));
+        assert_eq!(group(&rows), vec![vec![1, 2], vec![3, 4]]);
+        // the same frames without times follow the name rule: 1 and 2 are 490 numbers apart
+        let plain: Vec<Row> = rows.iter().map(|r| Row { ts: None, ..row(r.id, r.order_key, 0) }).collect();
+        assert!(!dates_usable(&plain));
+        assert_eq!(group(&plain), vec![vec![2, 3, 4], vec![900, 901]]);
+    }
+
+    #[test]
+    fn time_rule_still_needs_similar_pictures() {
+        let rows = spread(vec![timed(1, 1, 0, 100_000), timed(2, 2, 100, 100_001), timed(3, 3, 100, 100_002)]);
+        assert_eq!(group(&rows), vec![vec![2, 3]]);
+    }
+
+    #[test]
+    fn untrustworthy_dates_fall_back_to_names() {
+        // a clock that runs backwards along the file order
+        let back: Vec<Row> = (0..20).map(|i| timed(i + 1, i + 1, 0, 1_000_000 - i * 100)).collect();
+        assert!(!dates_usable(&back));
+        assert_eq!(group(&back).len(), 1); // names 1..20 are all adjacent
+        // everything at one moment
+        let stuck: Vec<Row> = (0..20).map(|i| timed(i + 1, i * 10, 0, 1_000_000)).collect();
+        assert!(!dates_usable(&stuck));
+        assert!(group(&stuck).is_empty()); // names 10 apart, no time rule
+        // a quarter of the frames without a time
+        let holes: Vec<Row> = (0..20).map(|i| if i % 4 == 0 { row(i + 1, i, 0) } else { timed(i + 1, i, 0, 1_000_000 + i * 100) }).collect();
+        assert!(!dates_usable(&holes));
+        // single frame, and zero time
+        assert!(!dates_usable(&[timed(1, 1, 0, 5)]));
+        let zero: Vec<Row> = (0..10).map(|i| timed(i + 1, i, 0, 0)).collect();
+        assert!(!dates_usable(&zero));
+    }
+
+    #[test]
+    fn one_missing_time_uses_the_name_rule_for_that_pair() {
+        // 20 frames 100 s apart (nothing links them), then three neighbours where the middle one has no time
+        let mut rows: Vec<Row> = (0..20).map(|i| timed(i + 1, i * 100, 200, 100_000 + i * 100)).collect();
+        rows.push(timed(50, 5000, 0, 200_000));
+        rows.push(row(51, 5001, 0));
+        rows.push(timed(52, 5002, 0, 200_003));
+        // 22 of 23 frames have a time (96 %): the folder is usable, the pair with the gap falls back to names
+        assert!(dates_usable(&rows));
+        assert_eq!(group(&rows), vec![vec![50, 51, 52]]);
     }
 
     fn mem() -> Connection {

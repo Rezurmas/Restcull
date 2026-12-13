@@ -6,22 +6,28 @@
 use rusqlite::{params, Connection};
 use serde::Serialize;
 
-/// Frame features: [eyes_ok, rel_face_sharpness, rel_frame_sharpness, smile]
-pub const DEFAULT_W: [f64; 4] = [0.5, 0.3, 0.2, 0.1];
+/// Number of frame features: [eyes_ok, rel_face_sharpness, rel_frame_sharpness, smile, m5_rel].
+/// `m5_rel` is the M5 suggestion score (composition model, `worker/compo.py`) scaled to 0..1 within the series;
+/// 0.5 for every frame when the model is missing, so it then changes nothing.
+pub const NF: usize = 5;
+pub type Feat = [f64; NF];
+/// M5 has a small default weight: on real series it alone did not pick better than the other features, so it mostly
+/// breaks near-ties; the learning below raises or lowers it from the user's own picks.
+pub const DEFAULT_W: Feat = [0.5, 0.3, 0.2, 0.1, 0.15];
 pub const MIN_DECISIONS: usize = 150;
 const FOLDS: usize = 5;
 
 pub struct Group {
-    pub feats: Vec<[f64; 4]>,
+    pub feats: Vec<Feat>,
     pub chosen: usize,
 }
 
-fn dot(w: &[f64; 4], f: &[f64; 4]) -> f64 {
+fn dot(w: &Feat, f: &Feat) -> f64 {
     w.iter().zip(f).map(|(a, b)| a * b).sum()
 }
 
 /// Do the weights pick exactly the indicated frame (a tie = a miss).
-pub fn picks_chosen(w: &[f64; 4], g: &Group) -> bool {
+pub fn picks_chosen(w: &Feat, g: &Group) -> bool {
     let best = dot(w, &g.feats[g.chosen]);
     g.feats
         .iter()
@@ -30,23 +36,23 @@ pub fn picks_chosen(w: &[f64; 4], g: &Group) -> bool {
 }
 
 /// Gradient descent for softmax with a penalty towards the default weights. The result is scaled so that the sum of |w| matches the default weights.
-pub fn train(gs: &[&Group], prior: &[f64; 4]) -> [f64; 4] {
+pub fn train(gs: &[&Group], prior: &Feat) -> Feat {
     let mut w = *prior;
     let n = gs.len().max(1) as f64;
     let (lr, lambda) = (0.5, 0.02);
     for _ in 0..800 {
-        let mut grad = [0.0; 4];
+        let mut grad = [0.0; NF];
         for g in gs {
             let s: Vec<f64> = g.feats.iter().map(|f| dot(&w, f) * 8.0).collect(); // temperature: features are in [0,1]
             let m = s.iter().cloned().fold(f64::MIN, f64::max);
             let e: Vec<f64> = s.iter().map(|x| (x - m).exp()).collect();
             let z: f64 = e.iter().sum();
-            for k in 0..4 {
+            for k in 0..NF {
                 let expect: f64 = g.feats.iter().zip(&e).map(|(f, ei)| f[k] * ei / z).sum();
                 grad[k] += 8.0 * (expect - g.feats[g.chosen][k]);
             }
         }
-        for k in 0..4 {
+        for k in 0..NF {
             w[k] -= lr * (grad[k] / n + lambda * (w[k] - prior[k]));
         }
     }
@@ -63,7 +69,7 @@ pub fn train(gs: &[&Group], prior: &[f64; 4]) -> [f64; 4] {
 }
 
 /// Cross-validation: (accuracy of the default weights, accuracy of the learned weights) on groups outside the training set.
-pub fn cross_validate(groups: &[Group], prior: &[f64; 4]) -> (f64, f64) {
+pub fn cross_validate(groups: &[Group], prior: &Feat) -> (f64, f64) {
     let (mut hit_d, mut hit_l, mut n) = (0usize, 0usize, 0usize);
     for fold in 0..FOLDS {
         let train_set: Vec<&Group> = groups
@@ -101,15 +107,25 @@ pub struct Report {
     pub adopted: bool,
     pub cv_default: f64,
     pub cv_learned: f64,
-    pub weights: [f64; 4],
+    pub weights: Feat,
 }
 
-pub fn load_weights(c: &Connection) -> [f64; 4] {
+/// A stored feature or weight vector. Older versions stored 4 values (no M5): the missing one is `fill`.
+pub fn parse_vec(s: &str, fill: f64) -> Option<Feat> {
+    let v: Vec<f64> = serde_json::from_str(s).ok()?;
+    match v.len() {
+        NF => v.try_into().ok(),
+        4 => Some([v[0], v[1], v[2], v[3], fill]),
+        _ => None,
+    }
+}
+
+pub fn load_weights(c: &Connection) -> Feat {
     c.query_row("SELECT value FROM settings WHERE key='weights'", [], |r| {
         r.get::<_, String>(0)
     })
     .ok()
-    .and_then(|s| serde_json::from_str::<[f64; 4]>(&s).ok())
+    .and_then(|s| parse_vec(&s, DEFAULT_W[4]))
     .unwrap_or(DEFAULT_W)
 }
 
@@ -127,8 +143,8 @@ pub fn collect_groups(c: &Connection, dir_id: i64) -> rusqlite::Result<Vec<Group
     })?;
     let mut groups = Vec::new();
     let mut cur: Option<i64> = None;
-    let mut frames: Vec<(i64, Option<[f64; 4]>)> = Vec::new();
-    let flush = |frames: &mut Vec<(i64, Option<[f64; 4]>)>, groups: &mut Vec<Group>| {
+    let mut frames: Vec<(i64, Option<Feat>)> = Vec::new();
+    let flush = |frames: &mut Vec<(i64, Option<Feat>)>, groups: &mut Vec<Group>| {
         if frames.len() >= 2 && frames.iter().all(|f| f.1.is_some()) {
             let max = frames.iter().map(|f| f.0).max().unwrap_or(0);
             let tops: Vec<usize> = frames
@@ -152,7 +168,7 @@ pub fn collect_groups(c: &Connection, dir_id: i64) -> rusqlite::Result<Vec<Group
             flush(&mut frames, &mut groups);
             cur = Some(sid);
         }
-        let f = feat.and_then(|s| serde_json::from_str::<[f64; 4]>(&s).ok());
+        let f = feat.and_then(|s| parse_vec(&s, 0.5));
         frames.push((rating.unwrap_or(0).max(0), f)); // rejected (-1) counts as unrated
     }
     flush(&mut frames, &mut groups);
@@ -224,12 +240,12 @@ mod tests {
         }
     }
 
-    fn synth(n: usize, hidden: [f64; 4], noise: f64, seed: u64) -> Vec<Group> {
+    fn synth(n: usize, hidden: Feat, noise: f64, seed: u64) -> Vec<Group> {
         let mut r = Lcg(seed);
         (0..n)
             .map(|_| {
-                let feats: Vec<[f64; 4]> = (0..5)
-                    .map(|_| [r.next(), r.next(), r.next(), r.next()])
+                let feats: Vec<Feat> = (0..5)
+                    .map(|_| [r.next(), r.next(), r.next(), r.next(), r.next()])
                     .collect();
                 let best = (0..5)
                     .max_by(|&a, &b| {
@@ -251,7 +267,7 @@ mod tests {
     #[test]
     fn learns_hidden_preference_better_than_defaults() {
         // a user who chooses mostly by smile and frame sharpness, and little by eyes
-        let hidden = [0.05, 0.1, 0.35, 0.6];
+        let hidden = [0.05, 0.1, 0.35, 0.6, 0.0];
         let groups = synth(300, hidden, 0.0, 7);
         let (d, l) = cross_validate(&groups, &DEFAULT_W);
         assert!(
@@ -273,19 +289,20 @@ mod tests {
 
     #[test]
     fn weights_keep_scale_and_ties_are_misses() {
-        let groups = synth(100, [0.1, 0.1, 0.1, 0.7], 0.0, 3);
+        let groups = synth(100, [0.1, 0.1, 0.1, 0.7, 0.0], 0.0, 3);
         let all: Vec<&Group> = groups.iter().collect();
         let w = train(&all, &DEFAULT_W);
         let s: f64 = w.iter().map(|x| x.abs()).sum();
-        assert!((s - 1.1).abs() < 1e-9, "scale {s}");
+        let s0: f64 = DEFAULT_W.iter().sum();
+        assert!((s - s0).abs() < 1e-9, "scale {s}");
         let tie = Group {
-            feats: vec![[0.5; 4], [0.5; 4]],
+            feats: vec![[0.5; NF], [0.5; NF]],
             chosen: 0,
         };
         assert!(!picks_chosen(&DEFAULT_W, &tie));
     }
 
-    fn db_with_series(n_series: usize, hidden: [f64; 4]) -> Connection {
+    fn db_with_series(n_series: usize, hidden: Feat) -> Connection {
         let c = crate::db::open(std::path::Path::new(":memory:")).unwrap();
         c.execute(
             "INSERT INTO dirs(id, path, added_at) VALUES (1, 'x', 0)",
@@ -316,12 +333,12 @@ mod tests {
 
     #[test]
     fn db_pipeline_gates_on_decision_count_and_adopts() {
-        let few = db_with_series(40, [0.05, 0.1, 0.35, 0.6]);
+        let few = db_with_series(40, [0.05, 0.1, 0.35, 0.6, 0.0]);
         let r = learn(&few, 1, MIN_DECISIONS, false, false).unwrap();
         assert_eq!((r.decisions, r.trained, r.adopted), (40, false, false));
         assert_eq!(load_weights(&few), DEFAULT_W);
 
-        let many = db_with_series(200, [0.05, 0.1, 0.35, 0.6]);
+        let many = db_with_series(200, [0.05, 0.1, 0.35, 0.6, 0.0]);
         let dry = learn(&many, 1, MIN_DECISIONS, false, true).unwrap();
         assert!(dry.trained && !dry.adopted);
         assert_eq!(load_weights(&many), DEFAULT_W, "a dry run does not save");
@@ -357,5 +374,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(collect_groups(&c, 1).unwrap().len(), 8);
+    }
+
+    #[test]
+    fn old_four_value_vectors_still_load() {
+        assert_eq!(parse_vec("[0.1,0.2,0.3,0.4]", 0.5), Some([0.1, 0.2, 0.3, 0.4, 0.5]));
+        assert_eq!(parse_vec("[1,2,3,4,5]", 0.5), Some([1.0, 2.0, 3.0, 4.0, 5.0]));
+        assert_eq!(parse_vec("[1,2]", 0.5), None);
+        let c = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        c.execute("INSERT INTO settings(key, value) VALUES('weights', '[0.4,0.3,0.2,0.1]')", []).unwrap();
+        assert_eq!(load_weights(&c), [0.4, 0.3, 0.2, 0.1, DEFAULT_W[4]]);
+    }
+
+    #[test]
+    fn learns_to_follow_m5_when_the_user_does() {
+        // a user whose picks follow the composition score
+        let groups = synth(300, [0.05, 0.05, 0.05, 0.05, 0.8], 0.0, 13);
+        let (d, l) = cross_validate(&groups, &DEFAULT_W);
+        assert!(l > d + 0.15, "learned {l:.2} should clearly beat default {d:.2}");
     }
 }

@@ -1,7 +1,5 @@
 # Restcull
 
-<p align="center"><img src="docs/logo.gif" alt="Restcull logo animation" width="420"></p>
-
 **Version 0.3.0.** A local photo-culling tool. It shows a whole shoot in a fast grid, groups burst series, flags closed eyes, blurry faces, soft frames and bad exposure, suggests the best frame in a series, and saves **your** 1–5 ratings, picks and colour labels to XMP sidecar files. It works with JPG and with **RAW** files from practically any camera brand. Everything happens on your computer; no photo is ever uploaded anywhere.
 
 You are the one who rates. The program never judges for you: the flags and the "suggested" star are only hints, and **Apply suggestions** never touches a photo you have already decided on.

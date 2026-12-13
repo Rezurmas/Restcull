@@ -6,10 +6,17 @@
 
 You are the one who rates. The program never judges for you: the flags and the "suggested" star are only hints, and **Apply suggestions** never touches a photo you have already decided on.
 
-![Photo grid in Restcull: ratings, rejected frames, series](docs/grid.png)
-*The photo grid with ratings and rejected frames (photos blurred for privacy).*
+![Photo grid in Restcull: ratings, rejected frames, series, flags](docs/grid.png)
+*The photo grid with the filter sidebar, ratings, rejected frames, picks, colour labels, series badges and flag icons (photos blurred for privacy).*
 
-![Help panel with shortcuts and badges](docs/help.png)
+![Large view with face boxes, the "eyes closed" note and the inspector with a histogram](docs/loupe.png)
+*The large view: face boxes (one face with closed eyes in red), the reason for the flag in the corner, and the inspector (`I`) with EXIF and a histogram.*
+
+![The Suggestions dialog with three groups: pick, reject, look at these yourself](docs/suggest.png)
+*Apply suggestions: nothing is changed until you choose the groups, and `Ctrl+Z` takes it all back.*
+
+![Help panel with shortcuts](docs/help.png)
+*The help panel (`?`).*
 
 ## What it does
 
@@ -168,4 +175,4 @@ See `THIRD-PARTY.txt`. Restcull itself is under the MIT license (`LICENSE` file)
 
 ## About
 
-Developed with the help of Claude Sonnet 5.5 and Claude Opus 5.5 (AI models by Anthropic).
+Developed with the help of Claude Sonnet 5.5 (an AI model by Anthropic).

@@ -6,16 +6,20 @@
   import Modal from './Modal.svelte';
   import Icon from './Icon.svelte';
 
-  let b = $state({ path: '', parent: null, dirs: [], jpgs: 0, err: '' });
+  let b = $state({ path: '', parent: null, dirs: [], jpgs: 0, missing: null, err: '' });
 
   let seq = 0;
-  async function go(p) {
+  async function go(p, err = '') {
     const mine = ++seq; // answers can arrive out of order: only the last request counts
     try {
       const r = await getJSON('/api/ls?path=' + encodeURIComponent(p));
-      if (mine === seq) b = { ...r, err: '' };
+      if (mine === seq) b = { ...r, err };
     } catch (e) {
-      if (mine === seq) b.err = String(e.message || e);
+      if (mine !== seq) return;
+      const msg = String(e.message || e);
+      // nothing listed yet (the starting folder cannot be read): show the drives instead of an empty dead end
+      if (p && !b.dirs.length && !b.path) go('', msg);
+      else b.err = msg;
     }
   }
   function up() {
@@ -36,6 +40,7 @@
     <button class="primary" disabled={!b.path} data-t="pick" onclick={choose}>{t('Choose this folder')}</button>
     <button class="ghost" onclick={() => (app.browse = null)}>{t('Cancel')}</button>
   </div>
+  {#if b.missing}<p class="err" data-t="browsemissing">{t('Folder not found: {path}', { path: b.missing })}</p>{/if}
   {#if b.err}<p class="err">{b.err}</p>{/if}
   {#key b.path}
   <ul in:kfade={{ duration: 120 }}>
@@ -49,6 +54,7 @@
 
 <style>
   .cur { color: var(--text-dim); word-break: break-all; }
+  .err { overflow-wrap: anywhere; }
   .nav { display: flex; gap: 8px; align-items: center; }
   ul { list-style: none; margin: 0; padding: 4px; overflow: auto; max-height: 50vh; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-sunken); }
   li button { width: 100%; text-align: left; background: none; border: 0; padding: 5px 9px; display: flex; gap: 8px; align-items: center; }

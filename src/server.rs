@@ -719,12 +719,24 @@ struct LsQuery {
     path: Option<String>,
 }
 
+/// The path itself when it is a folder, otherwise the closest folder above it that still exists
+/// (None: not even the drive is there, or the path is relative junk).
+fn nearest_dir(p: &std::path::Path) -> Option<PathBuf> {
+    p.ancestors()
+        .find(|a| !a.as_os_str().is_empty() && a.is_dir())
+        .map(|a| a.to_path_buf())
+}
+
 /// Folder browser for the UI: subfolders of the given path (without a path: drives and shortcuts to common places).
+/// A path that is gone (a deleted folder, an unplugged card) gives the closest folder that still exists, or the drives,
+/// plus `missing` with the path that was asked for: the browser opens at the last folder and must never be a dead end.
 async fn ls(Query(q): Query<LsQuery>) -> Result<Json<Value>, (StatusCode, String)> {
     tokio::task::spawn_blocking(move || -> Result<Value, (StatusCode, String)> {
         let path = q.path.unwrap_or_default();
         let path = path.trim();
-        if path.is_empty() {
+        let dir = nearest_dir(std::path::Path::new(path));
+        let missing = (!path.is_empty() && dir.as_deref() != Some(std::path::Path::new(path))).then_some(path);
+        let Some(p) = dir else {
             let mut roots: Vec<Value> = Vec::new();
             if let Some(h) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
                 for (label, sub) in [
@@ -745,9 +757,8 @@ async fn ls(Query(q): Query<LsQuery>) -> Result<Json<Value>, (StatusCode, String
                     roots.push(json!({"name": p.clone(), "path": p}));
                 }
             }
-            return Ok(json!({"path": "", "parent": null, "dirs": roots, "jpgs": 0}));
-        }
-        let p = PathBuf::from(path);
+            return Ok(json!({"path": "", "parent": null, "dirs": roots, "jpgs": 0, "missing": missing}));
+        };
         let rd = std::fs::read_dir(&p).map_err(|e| {
             (
                 StatusCode::BAD_REQUEST,
@@ -776,7 +787,7 @@ async fn ls(Query(q): Query<LsQuery>) -> Result<Json<Value>, (StatusCode, String
             .parent()
             .map(|x| x.to_string_lossy().into_owned())
             .unwrap_or_default();
-        Ok(json!({"path": p.to_string_lossy(), "parent": parent, "dirs": items, "jpgs": jpgs}))
+        Ok(json!({"path": p.to_string_lossy(), "parent": parent, "dirs": items, "jpgs": jpgs, "missing": missing}))
     })
     .await
     .map_err(internal)?
@@ -851,4 +862,31 @@ async fn get_faces(
     .map_err(internal)?
     .map_err(internal)?;
     Ok(Json(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearest_dir_climbs_out_of_a_deleted_folder() {
+        let base = std::env::temp_dir().join(format!("restcull_nearest_{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("a.jpg"), b"x").unwrap();
+        assert_eq!(nearest_dir(&base).as_deref(), Some(base.as_path())); // still there: unchanged
+        assert_eq!(nearest_dir(&base.join("gone")).as_deref(), Some(base.as_path()));
+        assert_eq!(nearest_dir(&base.join("gone").join("deeper").join("still")).as_deref(), Some(base.as_path()));
+        assert_eq!(nearest_dir(&base.join("a.jpg")).as_deref(), Some(base.as_path())); // a file: its folder
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn nearest_dir_gives_up_when_nothing_is_left() {
+        assert_eq!(nearest_dir(std::path::Path::new("")), None);
+        assert_eq!(nearest_dir(std::path::Path::new("restcull-no-such-folder")), None);
+        #[cfg(windows)]
+        if let Some(l) = (b'D'..=b'Z').map(|l| format!("{}:\\", l as char)).find(|d| !std::path::Path::new(d).exists()) {
+            assert_eq!(nearest_dir(&std::path::Path::new(&l).join("card").join("DCIM")), None); // unplugged drive
+        }
+    }
 }

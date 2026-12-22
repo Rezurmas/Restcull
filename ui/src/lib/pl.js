@@ -68,6 +68,7 @@ export const PL = {
   "Choose this folder": "Wybierz ten folder",
   "Cancel": "Anuluj",
   "(no subfolders)": "(brak podfolderów)",
+  "Folder not found: {path}": "Nie znaleziono folderu: {path}",
   "Export": "Eksport",
   "Folder name": "Nazwa folderu",
   "Create in": "Utwórz w",

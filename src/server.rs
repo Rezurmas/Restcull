@@ -597,7 +597,11 @@ struct ExportBody {
     dir_id: i64,
     /// "move_rejected" | "copy_picks"
     action: String,
+    /// copy_picks: photos with at least this many stars (none: the rating does not count)
     min_rating: Option<i64>,
+    /// copy_picks: also the photos marked as a pick
+    #[serde(default)]
+    include_picked: bool,
     #[serde(default)]
     dry_run: bool,
     #[serde(default)]
@@ -630,7 +634,8 @@ async fn export(
             _ => crate::export::copy_picks(
                 &c,
                 b.dir_id,
-                b.min_rating.unwrap_or(4),
+                b.min_rating,
+                b.include_picked,
                 b.dry_run,
                 &b.dest,
             ),

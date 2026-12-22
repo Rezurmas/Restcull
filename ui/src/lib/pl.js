@@ -76,7 +76,6 @@ export const PL = {
   "Move rejected to this folder": "Przenieś odrzucone do tego folderu",
   "Files (and their .xmp) are moved, never deleted or overwritten.": "Pliki (i ich .xmp) są przenoszone, nigdy usuwane ani nadpisywane.",
   "Rating at least": "Ocena co najmniej",
-  "or picked": "lub wybrane",
   "Copy to this folder": "Skopiuj do tego folderu",
   "★ suggestions learn from your ratings: a series with one frame rated ≥ 4★ counts as a decision.": "★ propozycje uczą się z Twoich ocen: seria z jedną klatką ocenioną na ≥ 4★ liczy się jako decyzja.",
   "Decisions": "Decyzje",

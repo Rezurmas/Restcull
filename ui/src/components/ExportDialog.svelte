@@ -9,14 +9,15 @@
   let rejDest = $state({ parent: saved.rejParent || '', name: saved.rejName || '' });
   let pickDest = $state({ parent: saved.pickParent || '', name: saved.pickName || '' });
   let minRating = $state(saved.minRating || 4);
+  let withRated = $state(saved.withRated ?? true);
   let withPicked = $state(saved.withPicked ?? true);
   let e = $state({ rej: null, pick: null, result: null, busy: false, err: '', learn: null });
 
   function saveDest() {
-    try { localStorage.setItem('restcull_export', JSON.stringify({ rejParent: rejDest.parent, rejName: rejDest.name, pickParent: pickDest.parent, pickName: pickDest.name, minRating, withPicked })); } catch {}
+    try { localStorage.setItem('restcull_export', JSON.stringify({ rejParent: rejDest.parent, rejName: rejDest.name, pickParent: pickDest.parent, pickName: pickDest.name, minRating, withRated, withPicked })); } catch {}
   }
   const call = (action, dry) =>
-    postJSON('/api/export', { dir_id: app.dirId, action, dry_run: dry, min_rating: minRating, include_picked: withPicked, dest: action === 'move_rejected' ? rejDest : pickDest });
+    postJSON('/api/export', { dir_id: app.dirId, action, dry_run: dry, min_rating: withRated ? minRating : null, include_picked: withPicked, dest: action === 'move_rejected' ? rejDest : pickDest });
   const learnCall = (body) => postJSON('/api/learn', { dir_id: app.dirId, ...body });
 
   let seq = 0;
@@ -61,9 +62,9 @@
   </section>
   <hr />
   <section>
-    <p>{t('Rating at least')}
-      <select bind:value={minRating} onchange={() => { saveDest(); queueMicrotask(refresh); }}>{#each [1, 2, 3, 4, 5] as n}<option value={n}>{n}★</option>{/each}</select>
-      <label class="inline"><input type="checkbox" bind:checked={withPicked} onchange={() => { saveDest(); queueMicrotask(refresh); }} /> {t('or picked')}</label>:
+    <p><label class="inline"><input type="checkbox" data-t="withrated" bind:checked={withRated} onchange={() => { saveDest(); queueMicrotask(refresh); }} /> {t('Rating at least')}</label>
+      <select disabled={!withRated} aria-label={t('Rating at least')} bind:value={minRating} onchange={() => { saveDest(); queueMicrotask(refresh); }}>{#each [1, 2, 3, 4, 5] as n}<option value={n}>{n}★</option>{/each}</select>
+      <label class="inline"><input type="checkbox" data-t="withpicked" bind:checked={withPicked} onchange={() => { saveDest(); queueMicrotask(refresh); }} /> {t('Picked')}</label>:
       <b data-t="npick">{e.pick ?? '…'}</b></p>
     <label>{t('Folder name')} <input data-t="pickname" bind:value={pickDest.name} onchange={saveDest} placeholder="_picks" /></label>
     <label>{t('Create in')}

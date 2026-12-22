@@ -198,15 +198,13 @@ fn unique_set(dir: &Path, name: &str, raw: Option<&str>) -> (PathBuf, Option<Pat
 fn load(
     c: &Connection,
     dir_id: i64,
-    where_rating: &str,
-    p: i64,
+    cond: &str,
 ) -> rusqlite::Result<(String, Vec<Row>)> {
     let root: String = c.query_row("SELECT path FROM dirs WHERE id=?1", params![dir_id], |r| {
         r.get(0)
     })?;
-    let sql = format!("SELECT id, path, raw_path, name FROM photos WHERE dir_id=?1 AND status='ok' AND rating {where_rating} ORDER BY order_key, id");
+    let sql = format!("SELECT id, path, raw_path, name FROM photos WHERE dir_id=?1 AND status='ok' AND ({cond}) ORDER BY order_key, id");
     let mut q = c.prepare(&sql)?;
-    let _ = p;
     let rows = q
         .query_map(params![dir_id], |r| {
             Ok(Row {
@@ -227,7 +225,7 @@ pub fn move_rejected(
     dry_run: bool,
     dest: &Dest,
 ) -> Result<Summary, String> {
-    let (root, rows) = load(c, dir_id, "= -1", 0).map_err(|e| e.to_string())?;
+    let (root, rows) = load(c, dir_id, "rating = -1").map_err(|e| e.to_string())?;
     let root = PathBuf::from(root);
     let out = resolve(&root, dest, REJECTED_DIR)?;
     let mut s = Summary {
@@ -301,18 +299,24 @@ pub fn move_rejected(
     Ok(s)
 }
 
-/// Copies photos rated >= `min` to `<folder>/_picks` (with the sidecar). Originals stay in place.
+/// Copies photos rated >= `min` (None: the rating does not count) and, with `picked`, the photos marked as a pick
+/// to `<folder>/_picks` (with the sidecar). Rejected photos are never copied. Originals stay in place.
 pub fn copy_picks(
     c: &Connection,
     dir_id: i64,
-    min: i64,
+    min: Option<i64>,
+    picked: bool,
     dry_run: bool,
     dest: &Dest,
 ) -> Result<Summary, String> {
-    if !(1..=5).contains(&min) {
+    if min.is_some_and(|m| !(1..=5).contains(&m)) {
         return Err("minimum rating must be in the range 1..5".into());
     }
-    let (root, rows) = load(c, dir_id, &format!(">= {min}"), min).map_err(|e| e.to_string())?;
+    let mut cond = min.map_or("0".to_string(), |m| format!("rating >= {m}"));
+    if picked {
+        cond += " OR (pick = 1 AND COALESCE(rating, 0) <> -1)";
+    }
+    let (root, rows) = load(c, dir_id, &cond).map_err(|e| e.to_string())?;
     let root = PathBuf::from(root);
     let out = resolve(&root, dest, PICKS_DIR)?;
     let mut s = Summary {
@@ -492,15 +496,42 @@ mod tests {
                 ("d.jpg", Some(-1)),
             ],
         );
-        assert!(copy_picks(&c, 1, 0, false, &Dest::default()).is_err());
-        let s = copy_picks(&c, 1, 4, false, &Dest::default()).unwrap();
+        assert!(copy_picks(&c, 1, Some(0), false, false, &Dest::default()).is_err());
+        let s = copy_picks(&c, 1, Some(4), false, false, &Dest::default()).unwrap();
         assert_eq!((s.candidates, s.done), (2, 2));
         assert!(root.join("in/_picks/a.jpg").exists() && root.join("in/_picks/c.jpg").exists());
         assert!(!root.join("in/_picks/b.jpg").exists());
         assert!(root.join("in/a.jpg").exists(), "original stays");
-        let again = copy_picks(&c, 1, 4, false, &Dest::default()).unwrap();
+        let again = copy_picks(&c, 1, Some(4), false, false, &Dest::default()).unwrap();
         assert_eq!((again.done, again.skipped), (0, 2));
         assert!(!root.join("in/_picks/a (2).jpg").exists());
+    }
+
+    #[test]
+    fn copy_picks_takes_picked_photos() {
+        let root = tmp("picked");
+        let c = setup(
+            &root,
+            &[
+                ("star.jpg", Some(5)),
+                ("pick.jpg", None),
+                ("both.jpg", Some(4)),
+                ("low.jpg", Some(2)),
+                ("plain.jpg", None),
+                ("rejected.jpg", Some(-1)),
+            ],
+        );
+        c.execute("UPDATE photos SET pick=1 WHERE name IN ('pick.jpg', 'both.jpg', 'low.jpg', 'rejected.jpg')", [])
+            .unwrap();
+        let count = |min, picked| copy_picks(&c, 1, min, picked, true, &Dest::default()).unwrap().candidates;
+        assert_eq!(count(Some(4), false), 2); // star, both
+        assert_eq!(count(Some(4), true), 4); // + pick, low; "both" counts once
+        assert_eq!(count(None, false), 0);
+        let s = copy_picks(&c, 1, None, true, false, &Dest::default()).unwrap(); // picked only
+        assert_eq!((s.candidates, s.done), (3, 3), "{s:?}");
+        let out = root.join("in/_picks");
+        assert!(out.join("pick.jpg").exists() && out.join("both.jpg").exists() && out.join("low.jpg").exists());
+        assert!(!out.join("star.jpg").exists() && !out.join("plain.jpg").exists() && !out.join("rejected.jpg").exists());
     }
 
     #[test]
@@ -532,7 +563,7 @@ mod tests {
             parent: None,
             name: Some("Selects".into()),
         };
-        assert_eq!(copy_picks(&c, 1, 4, false, &d2).unwrap().done, 1);
+        assert_eq!(copy_picks(&c, 1, Some(4), false, false, &d2).unwrap().done, 1);
         assert!(root.join("in/Selects/b.jpg").exists());
         assert_eq!(
             output_names(&c),
@@ -594,7 +625,7 @@ mod tests {
             parent: None,
             name: Some("Chosen".into()),
         };
-        assert_eq!(copy_picks(&c, 1, 4, false, &d).unwrap().done, 1);
+        assert_eq!(copy_picks(&c, 1, Some(4), false, false, &d).unwrap().done, 1);
         assert!(inn.join("Chosen/b.jpg").exists() && inn.join("Chosen/b.CR3").exists());
         assert!(inn.join("b.CR3").exists(), "original stays");
     }

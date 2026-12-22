@@ -1,6 +1,6 @@
 # Restcull
 
-**Version 0.3.0.** A local photo-culling tool. It shows a whole shoot in a fast grid, groups burst series, flags closed eyes, blurry faces, soft frames and bad exposure, suggests the best frame in a series, and saves **your** 1–5 ratings, picks and colour labels to XMP sidecar files. It works with JPG and with **RAW** files from practically any camera brand. Everything happens on your computer; no photo is ever uploaded anywhere.
+**Version 0.3.1.** A local photo-culling tool. It shows a whole shoot in a fast grid, groups burst series, flags closed eyes, blurry faces, soft frames and bad exposure, suggests the best frame in a series, and saves **your** 1–5 ratings, picks and colour labels to XMP sidecar files. It works with JPG and with **RAW** files from practically any camera brand. Everything happens on your computer; no photo is ever uploaded anywhere.
 
 You are the one who rates. The program never judges for you: the flags and the "suggested" star are only hints, and **Apply suggestions** never touches a photo you have already decided on.
 
@@ -58,7 +58,7 @@ Press **?** (or the "? Help" button) to see the shortcuts; **Settings → Shortc
 | - / + | thumbnail size |
 | Ctrl+B, Ctrl+, | sidebar, settings |
 
-**Export** (button in the header) moves rejected photos to a folder of your choice or copies the best ones (from a given rating up). You choose the folder name and location. The program deletes nothing and overwrites nothing (name collisions get a ` (2)` suffix).
+**Export** (button in the header) moves rejected photos to a folder of your choice or copies the best ones (from a given rating up, the picked ones, or both). You choose the folder name and location. The program deletes nothing and overwrites nothing (name collisions get a ` (2)` suffix).
 
 ## RAW files
 
@@ -155,6 +155,13 @@ Both run on every push in GitHub Actions (`.github/workflows/ci.yml`); a `v*` ta
 `./dev.ps1` runs the program from source. By hand: `cd ui; npm ci; npm run build`, then `cargo run --release -- --worker-dir worker` (the first run creates `worker/.venv` with `uv`). In debug builds the UI and the worker are read from disk, so UI changes need no recompile. `cargo build --profile fastrel` gives a quick optimised build for experiments.
 
 Layout: `src/` (Rust core: scan, thumbnails, series, ranking, exposure, export, server, window, engine), `worker/` (Python: face analysis, composition, fallback RAW decoder; `worker/models` holds the ONNX models), `ui/` (Svelte: `src/components`, `src/lib`), `docs/` (engine notes, motion design, signing), `tools/` (model conversion, motion benchmark), `bundle/` (where `uv.exe` goes before compiling).
+
+## Changes in 0.3.1
+
+A small patch with two fixes:
+
+- Export copies picked photos. The "or picked" checkbox did nothing before; rating and picked are now two separate checkboxes, so you can also export only the picked photos.
+- The folder picker no longer gets stuck when the last folder was deleted or its drive is unplugged: it opens at the closest folder that still exists.
 
 ## Changes in 0.3.0
 
